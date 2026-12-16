@@ -1,49 +1,74 @@
-import type { ImportedShiftMeaning } from "@/types/trip";
-import { mapShiftCode } from "@/lib/shiftCodeMapper";
 
-export const shiftCodeMapping: Record<string, ImportedShiftMeaning> = {
-    DAY: "day",
-    EVE: "evening",
-    NIGHT: "night",
-    RH: "rh",
-    OFF: "off",
+import type {
+    ImportedShiftMeaning,
+} from "@/types/trip";
+
+// Mapping รหัสเวร
+export const shiftCodeMapping: Record<
+    string,
+    ImportedShiftMeaning
+> = {
     "D/E": "day_evening",
     "D/N": "day_night",
     "D/R.V": "day_rv",
+    "OFF": "off",
 };
 
-export function getShiftMeaning(originalCode: string): ImportedShiftMeaning {
-    return mapShiftCode(originalCode);
+// แปลงรหัสเป็นความหมาย
+export function getShiftMeaning(
+    originalCode: string
+): ImportedShiftMeaning {
+    const normalizedCode = originalCode
+        .trim()
+        .toUpperCase();
+
+    return shiftCodeMapping[normalizedCode] ?? "unknown";
 }
 
-export function getImportedShiftLabel(code: string): string {
+// แสดงชื่อรหัสเวรในภาษาไทย
+export function getImportedShiftLabel(
+    code: string
+): string {
     const meaning = getShiftMeaning(code);
-    const labels: Record<ImportedShiftMeaning, string> = {
-        day: "☀️ Day",
-        evening: "🌇 Eve",
-        night: "🌙 Night",
-        rh: "✨ RH",
-        day_evening: "🌅 Day + Eve",
-        day_night: "🌅 Day + Night",
-        day_rv: "🌅 Day + RV",
-        off: "🏖️ Off",
-        unknown: `❔ ${code} (ยังไม่กำหนด)`,
-    };
-    return labels[meaning];
+
+    switch (meaning) {
+        case "day_evening":
+            return "🌅 เช้า + เย็น";
+
+        case "day_night":
+            return "🌅 เช้า + ดึก";
+
+        case "day_rv":
+            return "🌅 เช้า + RV";
+
+        case "off":
+            return "🏖️ วันหยุด";
+
+        default:
+            return `❔ ${code} (ยังไม่กำหนด)`;
+    }
 }
 
-export function getImportedShiftColor(code: string): string {
+// สีของรหัสเวร
+export function getImportedShiftColor(
+    code: string
+): string {
     const meaning = getShiftMeaning(code);
-    const colors: Record<ImportedShiftMeaning, string> = {
-        day: "#F4C995",
-        evening: "#E9B68C",
-        night: "#A9C5E8",
-        rh: "#D9C6EF",
-        day_evening: "#F4C995",
-        day_night: "#A9C5E8",
-        day_rv: "#D9C6EF",
-        off: "#A8C9A0",
-        unknown: "#BDBDBD",
-    };
-    return colors[meaning];
+
+    switch (meaning) {
+        case "day_evening":
+            return "#F4C995";
+
+        case "day_night":
+            return "#A9C5E8";
+
+        case "day_rv":
+            return "#D9C6EF";
+
+        case "off":
+            return "#A8C9A0";
+
+        default:
+            return "#BDBDBD";
+    }
 }

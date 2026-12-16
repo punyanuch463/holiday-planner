@@ -14,10 +14,7 @@ import {
 } from "firebase/firestore";
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { db, auth } from "@/lib/firebase";
-import type { Trip, Holiday, Shift, ShiftType, ImportedShift } from "@/types/trip";
-import ImportShift from "@/components/shift/ImportShift";
-import { saveImportedShifts } from "@/lib/importedShiftService";
-import { getShiftMeaningLabel } from "@/lib/shiftCodeMapper";
+import type { Trip, Holiday, Shift, ShiftType } from "@/types/trip";
 
 import {
   CalendarDays,
@@ -30,10 +27,21 @@ import {
   Pencil,
   Trash2,
   ArrowRight,
-  FileSpreadsheet,
+  ClipboardList,
+  CheckCircle2,
 } from "lucide-react";
 
 import dynamic from "next/dynamic";
+
+interface WorkOrder {
+  id: string;
+  date: string;
+  title: string;
+  description?: string;
+  status: "pending" | "in_progress" | "done";
+  color?: string;
+}
+
 
 const MonthlyCalendar = dynamic(
   () => import("@/components/calendar/MonthlyCalendar"),
@@ -199,9 +207,16 @@ export default function Home() {
   const [trips, setTrips] = useState<Trip[]>([]);
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [shifts, setShifts] = useState<Shift[]>([]);
-  const [importedShifts, setImportedShifts] = useState<ImportedShift[]>([]);
   const [loading, setLoading] = useState(true);
-  const [importError, setImportError] = useState("");
+  const [orders, setOrders] = useState<WorkOrder[]>([]);
+  const [showOrderForm, setShowOrderForm] = useState(false);
+  const [orderId, setOrderId] = useState<string | null>(null);
+  const [orderDate, setOrderDate] = useState("");
+  const [orderTitle, setOrderTitle] = useState("");
+  const [orderDescription, setOrderDescription] = useState("");
+  const [orderStatus, setOrderStatus] = useState<WorkOrder["status"]>("pending");
+  const [orderError, setOrderError] = useState("");
+  const [savingOrder, setSavingOrder] = useState(false);
 
   // ----------------------------------------
   // Modal รายละเอียดวันที่
@@ -242,17 +257,6 @@ export default function Home() {
   const [selectedTrip, setSelectedTrip] = useState<Trip | null>(null);
   const [showTripDetailModal, setShowTripDetailModal] = useState(false);
   // ----------------------------------------
-  // Import ตารางเวร
-  // ----------------------------------------
-
-  const handleImportShifts = async (
-    items: Omit<ImportedShift, "id" | "createdAt" | "updatedAt">[]
-  ) => {
-    setImportError("");
-    await saveImportedShifts(items);
-  };
-
-  // ----------------------------------------
   // Delete modal
   // ----------------------------------------
 
@@ -261,7 +265,7 @@ export default function Home() {
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string;
     name: string;
-    type: "holiday" | "trip" | "shift";
+    type: "holiday" | "trip" | "shift" | "order";
   } | null>(null);
 
   const [deleting, setDeleting] = useState(false);
@@ -275,7 +279,7 @@ export default function Home() {
     let unsubscribeTrips: (() => void) | undefined;
     let unsubscribeHolidays: (() => void) | undefined;
     let unsubscribeShifts: (() => void) | undefined;
-    let unsubscribeImportedShifts: (() => void) | undefined;
+    let unsubscribeOrders: (() => void) | undefined;
 
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
       if (!user) {
@@ -290,6 +294,7 @@ export default function Home() {
       unsubscribeTrips?.();
       unsubscribeHolidays?.();
       unsubscribeShifts?.();
+      unsubscribeOrders?.();
 
       unsubscribeTrips = onSnapshot(
         collection(db, "trips"),
@@ -338,20 +343,16 @@ export default function Home() {
         }
       );
 
-      unsubscribeImportedShifts = onSnapshot(
-        collection(db, "importedShifts"),
+      unsubscribeOrders = onSnapshot(
+        collection(db, "orders"),
         (snapshot) => {
           const data = snapshot.docs.map((item) => ({
             id: item.id,
             ...item.data(),
-          })) as ImportedShift[];
-
-          setImportedShifts(data);
+          })) as WorkOrder[];
+          setOrders(data);
         },
-        (error) => {
-          console.error("Load imported shifts error:", error);
-          setImportError("ไม่สามารถโหลดตารางเวรที่ Import ได้ กรุณาตรวจสอบ Firestore Rules");
-        }
+        (error) => console.error("Load orders error:", error)
       );
     });
 
@@ -360,7 +361,7 @@ export default function Home() {
       unsubscribeTrips?.();
       unsubscribeHolidays?.();
       unsubscribeShifts?.();
-      unsubscribeImportedShifts?.();
+      unsubscribeOrders?.();
     };
   }, []);
 
@@ -377,13 +378,7 @@ export default function Home() {
     (holiday) => holiday.date === selectedDate
   );
 
-  const selectedDayShifts = shifts.filter(
-    (shift) => shift.date === selectedDate
-  );
-
-  const selectedDayImportedShifts = importedShifts.filter(
-    (shift) => shift.date === selectedDate
-  );
+  const selectedDayOrders = orders.filter((order) => order.date === selectedDate);
 
   const selectedDayTrips = trips.filter(
     (trip) =>
@@ -657,7 +652,7 @@ export default function Home() {
   const openDeleteModal = (
     id: string,
     name: string,
-    type: "holiday" | "trip" | "shift"
+    type: "holiday" | "trip" | "shift" | "order"
   ) => {
     setDeleteTarget({ id, name, type });
     setDeleteError("");
@@ -676,7 +671,9 @@ export default function Home() {
           ? "holidays"
           : deleteTarget.type === "shift"
             ? "shifts"
-            : "trips";
+            : deleteTarget.type === "order"
+              ? "orders"
+              : "trips";
 
       await deleteDoc(doc(db, collectionName, deleteTarget.id));
 
@@ -697,6 +694,59 @@ export default function Home() {
     setShowDeleteModal(false);
     setDeleteTarget(null);
     setDeleteError("");
+  };
+
+
+  // ----------------------------------------
+  // Work Orders
+  // ----------------------------------------
+  const openAddOrder = (date = selectedDate || getLocalDate()) => {
+    setOrderId(null);
+    setOrderDate(date);
+    setOrderTitle("");
+    setOrderDescription("");
+    setOrderStatus("pending");
+    setOrderError("");
+    setShowDayModal(false);
+    setShowOrderForm(true);
+  };
+
+  const openEditOrder = (order: WorkOrder) => {
+    setOrderId(order.id);
+    setOrderDate(order.date);
+    setOrderTitle(order.title);
+    setOrderDescription(order.description || "");
+    setOrderStatus(order.status || "pending");
+    setOrderError("");
+    setShowDayModal(false);
+    setShowOrderForm(true);
+  };
+
+  const handleSaveOrder = async () => {
+    if (!orderDate || !orderTitle.trim() || savingOrder) {
+      setOrderError("กรุณากรอกวันที่และชื่องาน");
+      return;
+    }
+    setSavingOrder(true);
+    setOrderError("");
+    try {
+      const data = {
+        date: orderDate,
+        title: orderTitle.trim(),
+        description: orderDescription.trim(),
+        status: orderStatus,
+        color: "#9b83bd",
+        updatedAt: serverTimestamp(),
+      };
+      if (orderId) await updateDoc(doc(db, "orders", orderId), data);
+      else await addDoc(collection(db, "orders"), { ...data, createdAt: serverTimestamp() });
+      setShowOrderForm(false);
+    } catch (error) {
+      console.error("Save order error:", error);
+      setOrderError("บันทึก Order ไม่สำเร็จ กรุณาลองใหม่");
+    } finally {
+      setSavingOrder(false);
+    }
   };
 
   // ----------------------------------------
@@ -761,11 +811,11 @@ export default function Home() {
 
             <button
               type="button"
-              onClick={() => openAddShift()}
-              className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#91B7A0] px-3 py-3 text-sm font-semibold text-white shadow-sm hover:opacity-90 sm:px-5"
+              onClick={() => openAddOrder()}
+              className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#9b83bd] px-3 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#8870aa] sm:px-5"
             >
-              <Clock size={18} />
-              เพิ่มเวร
+              <ClipboardList size={18} />
+              เพิ่ม Order งาน
             </button>
 
             <button
@@ -779,22 +829,24 @@ export default function Home() {
           </div>
         </header>
 
-        {/* Import ตารางเวรจาก Excel */}
-        <section className="mb-7">
-          <ImportShift onImport={handleImportShifts} />
-          {importError && (
-            <p role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-600">
-              {importError}
-            </p>
-          )}
-          <p className="mt-2 text-xs leading-5 text-[#a18b7c]">
-            หมายเหตุ: ไฟล์ Excel ต้องมีคอลัมน์ วันที่, ชื่อพนักงาน และรหัสเวร ตามลำดับ
-            ระบบจะเก็บรหัสเดิมไว้ แม้ยังไม่รู้ความหมาย
-          </p>
+        {/* Work Orders */}
+        <section className="mb-7 rounded-2xl border border-[#eee5f5] bg-white/80 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 font-semibold text-[#6b4e8a]">
+                <ClipboardList size={20} /> Order งาน
+              </h2>
+              <p className="mt-1 text-xs text-[#a18b7c]">บันทึกงานที่ต้องทำ กำหนดวันที่ รายละเอียด และสถานะงานได้เอง</p>
+            </div>
+            <button type="button" onClick={() => openAddOrder()} className="flex min-h-11 items-center gap-2 rounded-xl bg-[#9b83bd] px-4 py-2 text-sm font-semibold text-white">
+              <Plus size={17} /> เพิ่ม Order
+            </button>
+          </div>
+          <p className="mt-3 text-sm text-[#8e7b9d]">มี Order ทั้งหมด {orders.length} รายการ</p>
         </section>
 
         {/* Summary */}
-        <div className="mb-7 grid grid-cols-2 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-5">
+        <div className="mb-7 grid grid-cols-2 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
           <div className="rounded-2xl border border-white bg-white/80 p-5 shadow-sm">
             <div className="mb-3 flex items-center gap-2 text-sm text-[#a18b7c]">
               <CalendarDays size={18} />
@@ -810,28 +862,10 @@ export default function Home() {
 
           <div className="rounded-2xl border border-white bg-white/80 p-5 shadow-sm">
             <div className="mb-3 flex items-center gap-2 text-sm text-[#a18b7c]">
-              <Clock size={18} />
-              เวรทั้งหมด
+              <ClipboardList size={18} /> Order งาน
             </div>
-            <p className="text-3xl font-bold text-[#91b7a0]">
-              {shifts.length}
-            </p>
-            <p className="mt-1 text-xs text-[#b9a394]">
-              รายการเวรที่บันทึกไว้
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-white bg-white/80 p-5 shadow-sm">
-            <div className="mb-3 flex items-center gap-2 text-sm text-[#a18b7c]">
-              <FileSpreadsheet size={18} />
-              เวรที่ Import
-            </div>
-            <p className="text-3xl font-bold text-[#9b83bd]">
-              {importedShifts.length}
-            </p>
-            <p className="mt-1 text-xs text-[#b9a394]">
-              รวมรหัสเวรจากไฟล์
-            </p>
+            <p className="text-3xl font-bold text-[#9b83bd]">{orders.length}</p>
+            <p className="mt-1 text-xs text-[#b9a394]">รายการงานที่บันทึกไว้</p>
           </div>
 
           <div className="rounded-2xl border border-white bg-white/80 p-5 shadow-sm">
@@ -869,7 +903,7 @@ export default function Home() {
           trips={trips}
           holidays={holidays}
           shifts={shifts}
-          importedShifts={importedShifts}
+          orders={orders}
           onSelectDate={handleSelectDate}
         />
 
@@ -1022,120 +1056,30 @@ export default function Home() {
                 </button>
               </div>
 
-              {/* Shift list */}
-              <section className="mb-6">
-                <h3 className="mb-3 flex items-center gap-2 font-semibold text-[#6f9b7e]">
-                  <Clock size={18} />
-                  ตารางเวร ({selectedDayShifts.length})
-                </h3>
 
-                {selectedDayShifts.length === 0 ? (
-                  <p className="rounded-xl bg-[#fffcfa] p-4 text-center text-sm text-[#b9a394]">
-                    ยังไม่มีเวรในวันนี้
-                  </p>
+
+              {/* Work orders */}
+              <section className="mb-6">
+                <h3 className="mb-3 flex items-center gap-2 font-semibold text-[#80699f]">
+                  <ClipboardList size={18} /> Order งาน ({selectedDayOrders.length})
+                </h3>
+                {selectedDayOrders.length === 0 ? (
+                  <p className="rounded-xl bg-[#fffcfa] p-4 text-center text-sm text-[#b9a394]">ยังไม่มี Order ในวันนี้</p>
                 ) : (
                   <div className="space-y-2">
-                    {selectedDayShifts.map((shift) => (
-                      <div
-                        key={shift.id}
-                        className="rounded-xl p-3"
-                        style={{
-                          backgroundColor: `${shift.color || "#91B7A0"}25`,
-                        }}
-                      >
+                    {selectedDayOrders.map((order) => (
+                      <div key={order.id} className="rounded-xl border border-[#eee5f5] bg-[#faf7fd] p-3">
                         <div className="flex items-start gap-2">
-                          <span
-                            className="mt-1 h-3 w-3 shrink-0 rounded-full"
-                            style={{
-                              backgroundColor: shift.color || "#91B7A0",
-                            }}
-                          />
-
                           <div className="min-w-0 flex-1">
-                            <p className="break-words text-sm font-semibold">
-                              {shift.name}
-                            </p>
-                            <p className="mt-1 text-xs text-[#8e7b6d]">
-                              {shift.startTime} – {shift.endTime}
-                              {shift.endNextDay ? " (+1 วัน)" : ""}
-                            </p>
-                            {shift.note && (
-                              <p className="mt-1 break-words text-xs text-[#a18b7c]">
-                                {shift.note}
-                              </p>
-                            )}
+                            <p className="font-semibold text-[#604b3e]">{order.title}</p>
+                            {order.description && <p className="mt-1 whitespace-pre-wrap text-sm text-[#8e7b9d]">{order.description}</p>}
+                            <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-white px-2 py-1 text-xs text-[#80699f]">
+                              {order.status === "done" ? "เสร็จแล้ว" : order.status === "in_progress" ? "กำลังทำ" : "รอดำเนินการ"}
+                            </span>
                           </div>
-
-                          <button
-                            type="button"
-                            onClick={() => openEditShift(shift)}
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/70 text-[#8e7b6d]"
-                            aria-label="แก้ไขเวร"
-                          >
-                            <Pencil size={15} />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openDeleteModal(
-                                shift.id,
-                                shift.name,
-                                "shift"
-                              )
-                            }
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/70 text-red-400 hover:bg-red-50"
-                            aria-label="ลบเวร"
-                          >
-                            <Trash2 size={15} />
-                          </button>
+                          <button type="button" onClick={() => openEditOrder(order)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white text-[#8e7b6d]" aria-label="แก้ไข Order"><Pencil size={15} /></button>
+                          <button type="button" onClick={() => openDeleteModal(order.id, order.title, "order")} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white text-red-400" aria-label="ลบ Order"><Trash2 size={15} /></button>
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              {/* Imported shifts */}
-              <section className="mb-6">
-                <h3 className="mb-3 flex items-center gap-2 font-semibold text-[#9b83bd]">
-                  <FileSpreadsheet size={18} />
-                  เวรจากไฟล์ Import ({selectedDayImportedShifts.length})
-                </h3>
-
-                {selectedDayImportedShifts.length === 0 ? (
-                  <p className="rounded-xl bg-[#fffcfa] p-4 text-center text-sm text-[#b9a394]">
-                    ไม่มีข้อมูลเวรที่ Import ในวันนี้
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {selectedDayImportedShifts.map((item) => (
-                      <div
-                        key={item.id}
-                        className="rounded-xl border border-[#eee5f5] bg-[#faf7fd] p-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-semibold text-[#604b3e]">
-                            {item.originalCode}
-                          </span>
-                          <span className={`rounded-full px-2 py-1 text-xs ${
-                            item.meaning === "unknown"
-                              ? "bg-gray-100 text-gray-600"
-                              : item.meaning === "off"
-                                ? "bg-green-100 text-green-700"
-                                : "bg-purple-100 text-purple-700"
-                          }`}>
-{getShiftMeaningLabel(item.meaning)}
-                          </span>
-                        </div>
-                        {item.employeeName && (
-                          <p className="mt-1 text-xs text-[#8e7b6d]">
-                            พนักงาน: {item.employeeName}
-                          </p>
-                        )}
-                        {item.note && (
-                          <p className="mt-1 text-xs text-[#a18b7c]">{item.note}</p>
-                        )}
                       </div>
                     ))}
                   </div>
@@ -1283,14 +1227,13 @@ export default function Home() {
               </section>
 
               {/* Add buttons */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3">
                 <button
                   type="button"
-                  onClick={() => openAddShift(selectedDate)}
-                  className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#91B7A0] px-4 py-3 text-sm font-semibold text-white"
+                  onClick={() => openAddOrder(selectedDate)}
+                  className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#9b83bd] px-4 py-3 text-sm font-semibold text-white"
                 >
-                  <Plus size={18} />
-                  เพิ่มเวร
+                  <ClipboardList size={18} /> เพิ่ม Order งาน
                 </button>
 
                 <button
@@ -1315,6 +1258,33 @@ export default function Home() {
           </div>
         )}
 
+        {/* Add / Edit Work Order Modal */}
+        {showOrderForm && (
+          <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/30 px-0 backdrop-blur-sm sm:items-center sm:px-4" onClick={() => !savingOrder && setShowOrderForm(false)}>
+            <div role="dialog" aria-modal="true" aria-labelledby="order-form-title" className="w-full max-w-md rounded-t-3xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-xl sm:rounded-3xl sm:p-6" onClick={(e) => e.stopPropagation()}>
+              <div className="mb-5 flex items-center justify-between">
+                <h2 id="order-form-title" className="text-xl font-bold text-[#6b4e8a]">{orderId ? "แก้ไข Order งาน" : "เพิ่ม Order งาน"}</h2>
+                <button type="button" onClick={() => setShowOrderForm(false)} className="flex h-10 w-10 items-center justify-center rounded-full bg-[#fff7f2]"><X size={20} /></button>
+              </div>
+              <label className="mb-2 block text-sm font-medium">วันที่</label>
+              <input type="date" value={orderDate} onChange={(e) => setOrderDate(e.target.value)} className="mb-4 min-h-12 w-full rounded-xl border border-[#f0e3d9] bg-[#fffcfa] px-4" />
+              <label className="mb-2 block text-sm font-medium">ชื่องาน / Order</label>
+              <input type="text" value={orderTitle} onChange={(e) => setOrderTitle(e.target.value)} placeholder="เช่น ตรวจสอบเอกสาร, ส่งรายงาน" className="mb-4 min-h-12 w-full rounded-xl border border-[#f0e3d9] bg-[#fffcfa] px-4" />
+              <label className="mb-2 block text-sm font-medium">รายละเอียด</label>
+              <textarea rows={3} value={orderDescription} onChange={(e) => setOrderDescription(e.target.value)} placeholder="รายละเอียดเพิ่มเติม (ถ้ามี)" className="mb-4 w-full rounded-xl border border-[#f0e3d9] bg-[#fffcfa] px-4 py-3" />
+              <label className="mb-2 block text-sm font-medium">สถานะงาน</label>
+              <select value={orderStatus} onChange={(e) => setOrderStatus(e.target.value as WorkOrder["status"])} className="mb-4 min-h-12 w-full rounded-xl border border-[#f0e3d9] bg-[#fffcfa] px-4">
+                <option value="pending">รอดำเนินการ</option><option value="in_progress">กำลังทำ</option><option value="done">เสร็จแล้ว</option>
+              </select>
+              {orderError && <p className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-600">{orderError}</p>}
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => setShowOrderForm(false)} disabled={savingOrder} className="min-h-12 rounded-xl border border-[#f0e3d9] px-4">ยกเลิก</button>
+                <button type="button" onClick={handleSaveOrder} disabled={savingOrder} className="min-h-12 rounded-xl bg-[#9b83bd] px-4 font-semibold text-white disabled:opacity-50">{savingOrder ? "กำลังบันทึก..." : "บันทึก Order"}</button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* ================================== */}
         {/* Add / Edit Shift Modal */}
         {/* ================================== */}
@@ -1333,7 +1303,7 @@ export default function Home() {
             >
               <div className="mb-5 flex items-center justify-between">
                 <h2 id="shift-form-title" className="text-xl font-bold">
-                  {shiftId ? "✏️ แก้ไขเวร" : "🕒 เพิ่มเวร"}
+                  ✏️ แก้ไขเวร
                 </h2>
                 <button
                   type="button"
@@ -1493,24 +1463,13 @@ export default function Home() {
 
                 <button
                   type="button"
-                  onClick={() => handleSaveShift(true)}
-                  disabled={savingShift}
-                  className="min-h-12 rounded-xl border border-[#91B7A0] bg-[#edf5ef] px-3 py-3 text-sm font-semibold text-[#547d62] disabled:opacity-40"
-                >
-                  {savingShift ? "กำลังบันทึก..." : "บันทึก + เพิ่มเวรต่อ"}
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => handleSaveShift(false)}
                   disabled={savingShift}
                   className="min-h-12 rounded-xl bg-[#91B7A0] px-3 py-3 text-sm font-semibold text-white disabled:opacity-40"
                 >
                   {savingShift
                     ? "กำลังบันทึก..."
-                    : shiftId
-                      ? "บันทึกการแก้ไข"
-                      : "บันทึกเวร"}
+                    : "บันทึกการแก้ไข"}
                 </button>
               </div>
             </div>
@@ -1789,6 +1748,8 @@ export default function Home() {
                         ? "ลบวันหยุดนี้ออกจากปฏิทิน"
                         : deleteTarget.type === "shift"
                           ? "ลบเวรนี้ออกจากปฏิทิน"
+                          : deleteTarget.type === "order"
+                          ? "ลบ Order งานนี้ออกจากรายการ"
                           : "ลบทริปนี้ออกจากรายการ"}
                     </p>
                   </div>

@@ -13,14 +13,13 @@ import type {
     Trip,
     Holiday,
     Shift,
-    ImportedShift,
 } from "@/types/trip";
 
 interface MonthlyCalendarProps {
     trips: Trip[];
     holidays: Holiday[];
     shifts: Shift[];
-    importedShifts: ImportedShift[];
+    orders: { id: string; date: string; title: string; status: "pending" | "in_progress" | "done" }[];
     onSelectDate: (date: string) => void;
 }
 
@@ -44,33 +43,11 @@ const shiftLabels: Record<string, string> = {
     yp: "✅ YP",
 };
 
-const importedShiftConfig: Record<string, { label: string; color: string }> = {
-    DAY: { label: "☀️ Day", color: "#F4C995" },
-    EVE: { label: "🌇 Eve", color: "#E9B68C" },
-    NIGHT: { label: "🌙 Night", color: "#A9C5E8" },
-    RH: { label: "✨ RH", color: "#D9C6EF" },
-    OFF: { label: "🏖️ Off", color: "#A8C9A0" },
-    "D/E": { label: "🌅 Day + Eve", color: "#F4C995" },
-    "D/N": { label: "🌅 Day + Night", color: "#A9C5E8" },
-    "D/R.V": { label: "🌅 Day + RV", color: "#D9C6EF" },
-};
-
-function getImportedShiftDisplay(code: string) {
-    const normalizedCode = code.trim().toUpperCase().replace(/\s+/g, "");
-
-    return (
-        importedShiftConfig[normalizedCode] ?? {
-            label: `❔ ${code} (ยังไม่กำหนด)`,
-            color: "#BDBDBD",
-        }
-    );
-}
-
 export default function MonthlyCalendar({
     trips,
     holidays,
     shifts,
-    importedShifts,
+    orders,
     onSelectDate,
 }: MonthlyCalendarProps) {
     const [currentDate, setCurrentDate] = useState(() => {
@@ -135,15 +112,13 @@ export default function MonthlyCalendar({
             (shift) => shift.date === date
         );
 
-        const dayImportedShifts = importedShifts.filter(
-            (shift) => shift.date === date
-        );
+        const dayOrders = orders.filter((order) => order.date === date);
 
         return {
             trips: dayTrips,
             holidays: dayHolidays,
             shifts: dayShifts,
-            importedShifts: dayImportedShifts,
+            orders: dayOrders,
         };
     };
 
@@ -180,7 +155,7 @@ export default function MonthlyCalendar({
             events.holidays.length +
             events.trips.length +
             events.shifts.length +
-            events.importedShifts.length;
+            events.orders.length;
 
         calendarDays.push(
             <button
@@ -221,61 +196,14 @@ export default function MonthlyCalendar({
                         )
                     )}
 
-                    {/* เวรที่เพิ่มเอง */}
-                    {events.shifts.slice(0, 2).map(
-                        (shift) => (
-                            <div
-                                key={shift.id}
-                                className="w-full min-w-0 truncate rounded-md px-1 py-0.5 text-[8px] text-white sm:text-[10px] md:text-xs"
-                                style={{
-                                    backgroundColor:
-                                        shift.color ||
-                                        shiftColors[shift.type] ||
-                                        "#91B7A0",
-                                }}
-                                title={`${shift.name} ${shift.startTime}–${shift.endTime}${shift.endNextDay
-                                    ? " (วันถัดไป)"
-                                    : ""
-                                    }`}
-                            >
-                                {shiftLabels[shift.type] || "🕒"}{" "}
-                                {shift.name}
-                            </div>
-                        )
-                    )}
+                   
 
-                    {/* เวรที่ Import จาก Excel */}
-                    {events.importedShifts.slice(0, 2).map(
-                        (shift) => {
-                            const display =
-                                getImportedShiftDisplay(
-                                    shift.originalCode
-                                );
-
-                            return (
-                                <div
-                                    key={shift.id}
-                                    className="w-full min-w-0 truncate rounded-md px-1 py-0.5 text-[8px] text-white sm:text-[10px] md:text-xs"
-                                    style={{
-                                        backgroundColor:
-                                            display.color,
-                                    }}
-                                    title={[
-                                        shift.employeeName,
-                                        shift.originalCode,
-                                        display.label,
-                                    ]
-                                        .filter(Boolean)
-                                        .join(" | ")}
-                                >
-                                    {display.label}
-                                    {shift.employeeName
-                                        ? ` ${shift.employeeName}`
-                                        : ""}
-                                </div>
-                            );
-                        }
-                    )}
+                    {/* Order งาน */}
+                    {events.orders.slice(0, 2).map((order) => (
+                        <div key={order.id} className="w-full min-w-0 truncate rounded-md px-1 py-0.5 text-[8px] text-white sm:text-[10px] md:text-xs" style={{ backgroundColor: order.status === "done" ? "#91B7A0" : "#9b83bd" }} title={order.title}>
+                            งาน: {order.title}
+                        </div>
+                    ))}
 
                     {/* ทริป */}
                     {events.trips.slice(0, 2).map(
@@ -329,7 +257,7 @@ export default function MonthlyCalendar({
                     </h2>
 
                     <p className="mt-1 text-[10px] text-[#b49a87] sm:text-xs">
-                        แตะวันที่เพื่อดูรายละเอียด เพิ่มวันหยุด ลงเวร หรือสร้างทริป
+                        แตะวันที่เพื่อดูรายละเอียด เพิ่มเวร Order งาน วันหยุด หรือทริป
                     </p>
                 </div>
 
@@ -376,76 +304,9 @@ export default function MonthlyCalendar({
 
             {/* Legend */}
             <div className="mt-5 flex flex-wrap gap-x-4 gap-y-2 text-[10px] text-[#a18b7c] sm:text-xs">
-
-                <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-[#F5A5B8]" />
-                    วันหยุด
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-[#91B7A0]" />
-                    เวรเช้า
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-[#F4C995]" />
-                    เวรบ่าย
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-[#A9C5E8]" />
-                    เวรดึก
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-[#D9C6EF]" />
-                    RH
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-[#F5A5B8]" />
-                    เวรแทน
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-[#B5C7A8]" />
-                    YP
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-[#F4C995]" />
-                    D/E
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-[#A9C5E8]" />
-                    D/N
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-[#D9C6EF]" />
-                    D/R.V
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-[#A8C9A0]" />
-                    Off (วันหยุด)
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-[#BDBDBD]" />
-                    รหัสที่ยังไม่กำหนด
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-[#D9C6EF]" />
-                    ทริปเที่ยว
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-[#d69a82]" />
-                    วันนี้
-                </div>
+                <div className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-[#F5A5B8]" />วันหยุด</div>
+                <div className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-[#9b83bd]" />Order งาน</div>
+                <div className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-[#d69a82]" />วันนี้</div>
             </div>
         </section>
     );
