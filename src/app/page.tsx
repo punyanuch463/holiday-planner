@@ -790,12 +790,12 @@ export default function Home() {
             <div className="flex items-center gap-2">
               <Plane className="text-[#d69a82]" size={28} />
               <h1 className="text-2xl font-bold md:text-3xl">
-                Holiday Planner
+                Holiday Planner (เค้าหยุดวันเสาร์ - อาทิตย์) 
               </h1>
             </div>
 
             <p className="mt-2 text-sm text-[#a18b7c]">
-              วางแผนวันหยุดและออกไปเที่ยวกัน 🌷
+              วางแผนวันหยุดและออกไปเที่ยวกัน 🌷 
             </p>
           </div>
 
