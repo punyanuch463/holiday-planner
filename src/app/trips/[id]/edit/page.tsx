@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { doc, onSnapshot } from "firebase/firestore";
 import { ArrowLeft } from "lucide-react";
@@ -9,6 +9,20 @@ import type { Trip } from "@/types/trip";
 import TripForm from "@/components/trips/TripForm";
 
 export default function EditTripPage() {
+    return (
+        <Suspense
+            fallback={
+                <main className="min-h-screen bg-[#fff7f2] p-10 text-center text-[#a18b7c]">
+                    กำลังโหลดข้อมูลทริป... 🌷
+                </main>
+            }
+        >
+            <EditTripContent />
+        </Suspense>
+    );
+}
+
+function EditTripContent() {
     const params = useParams<{ id: string }>();
     const router = useRouter();
     const tripId = params.id;

@@ -57,3 +57,24 @@ export interface Shift {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+/** ความหมายของรหัสเวรที่นำเข้าจากไฟล์ Excel */
+export type ImportedShiftMeaning =
+  | "day_evening"
+  | "day_night"
+  | "day_rv"
+  | "off"
+  | "unknown";
+
+/** ข้อมูลเวรที่นำเข้าจากไฟล์ Excel */
+export interface ImportedShift {
+  id: string;
+  date: string;
+  originalCode: string;
+  meaning: ImportedShiftMeaning;
+  employeeName: string;
+  sourceFile: string;
+  importBatchId?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
